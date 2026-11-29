@@ -580,26 +580,34 @@
   // ---------- 系统返回手势 / 返回键 ----------
   // 应用只有一个网页地址，没有“上一页”，所以系统返回会直接把应用关掉（华为的侧滑返回就是这样，
   // 而且关掉后再打开容易停在启动页）。这里在历史记录里垫一条记录，把返回手势接过来当作应用内的返回：
-  // 复习/单词详情 → 回上一层，单词/我的 → 回学习页，学习页 → 提示再返回一次才退出。
-  // 浏览器只认“用户点过屏幕之后”添加的历史记录，所以在点按时才垫，而不是一打开就垫。
-  let guarded = false;
-  let touched = false;
+  // 复习/单词详情 → 回上一层，单词/我的 → 回学习页，学习页 → 不退出（回桌面用上滑）。
+  // 浏览器只认“用户点过屏幕之后”添加的历史记录，所以在第一次点按时垫，而不是一打开就垫。
+  // 每次返回后不是再垫一条新的（没有点按时新垫的记录不算数），而是“前进”回到垫好的那一条，
+  // 这样无论连续返回多少次都退不出去。
+  // 页面刷新（比如自动更新）后可能本来就停在垫好的那条记录上，这时不用再垫
+  let guarded = !!(history.state && history.state.guard);
+  let returning = false;
   function guard() {
-    touched = true;
     if (guarded) return;
-    try { history.pushState({ guard: true }, ''); guarded = true; touched = false; } catch (e) { /* 忽略 */ }
+    try { history.pushState({ guard: true }, ''); guarded = true; } catch (e) { /* 忽略 */ }
   }
   document.addEventListener('pointerdown', guard, true);
   document.addEventListener('keydown', guard, true);
-  window.addEventListener('popstate', () => {
-    guarded = false;
+  window.addEventListener('popstate', (ev) => {
+    if (returning) { returning = false; return; }             // 这是下面 forward() 回到垫好的记录，不用处理
+    if (ev.state && ev.state.guard) return;                   // 停在垫好的记录上，无事可做
     const back = $app.querySelector('.review-bar [data-back]');
     const tab = $app.querySelector('.tabbar .active');
     if (back) back.click();                                   // 复习、单词详情：和左上角返回一样
     else if (tab && tab.dataset.tab !== 'home') goHome();     // 单词、我的：回学习页
-    else toast('再返回一次退出应用');
-    // 上次垫记录之后用户点过屏幕，才可以马上再垫一条；否则等下次点按（连续第二次返回就真的退出）
-    if (touched) guard();
+    else if (tab) toast('已经在学习页了，回桌面请上滑');
+    returning = true;
+    history.forward();
+    // 万一没能前进回去（记录丢了），下次点按时重新垫
+    setTimeout(() => {
+      returning = false;
+      if (!(history.state && history.state.guard)) guarded = false;
+    }, 400);
   });
 
   // ---------- 启动 ----------
