@@ -14,12 +14,26 @@
   const state = { notes: null, language: '意大利语', overview: null, skill: 0, card: null, counts: null, revealed: false, typed: '', busy: false };
 
   // ---------- 本机偏好（字体大小、界面缩放；每台设备各自保存） ----------
-  const prefs = { font: 100, zoom: 100 };
+  const prefs = { font: 100, zoom: 100, theme: 'auto' };
   const LIMITS = { font: [70, 160], zoom: [60, 140] };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem('prefs') || '{}')); } catch (e) { /* 读不到就用默认值 */ }
+  // 外观：auto 跟随系统 / light 浅色 / dark 深色。同时更新状态栏颜色
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme() {
+    const root = document.documentElement;
+    if (prefs.theme === 'light' || prefs.theme === 'dark') root.setAttribute('data-theme', prefs.theme);
+    else root.removeAttribute('data-theme');
+    const dark = prefs.theme === 'dark' || (prefs.theme !== 'light' && systemDark.matches);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = dark ? '#1c1c1e' : '#f5f5f7';
+  }
+  applyTheme();
+  if (systemDark.addEventListener) systemDark.addEventListener('change', applyTheme);
+
   function applyPrefs() {
     document.documentElement.style.setProperty('--font-scale', prefs.font / 100);
     document.documentElement.style.setProperty('--zoom', prefs.zoom / 100);
+    applyTheme();
     try { localStorage.setItem('prefs', JSON.stringify(prefs)); } catch (e) { /* 无痕模式等存不了也不影响使用 */ }
   }
 
@@ -353,13 +367,19 @@
             <option value="shuffle">各牌组随机</option>
             <option value="follow">跟随阅读</option>
           </select></div>
+        <div class="row"><div>外观<small>浅色或深色界面</small></div>
+          <select class="select" data-theme-select aria-label="外观">
+            <option value="auto">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select></div>
         <div class="row"><div>字体大小<small>只调整文字</small></div>
           <div class="stepper"><button data-p="font" data-s="-10" aria-label="缩小字体">−</button><output data-o="font">${prefs.font}%</output><button data-p="font" data-s="10" aria-label="放大字体">+</button></div></div>
         <div class="row"><div>界面缩放<small>文字、图片、按钮一起缩放</small></div>
           <div class="stepper"><button data-p="zoom" data-s="-10" aria-label="缩小界面">−</button><output data-o="zoom">${prefs.zoom}%</output><button data-p="zoom" data-s="10" aria-label="放大界面">+</button></div></div>
         <div class="row"><div>账号<small>${esc(o.user.username)}</small></div><button class="link" data-logout>退出登录</button></div>
       </div>
-      <p class="legend">字体大小和界面缩放只保存在这台设备上。调度方式与桌面版 Anki 一致（FSRS，期望记忆率 90%），每天凌晨 4 点开始新的一天。进度保存在服务器上，换设备登录同一账号即可继续。</p>
+      <p class="legend">外观、字体大小和界面缩放只保存在这台设备上。调度方式与桌面版 Anki 一致（FSRS，期望记忆率 90%），每天凌晨 4 点开始新的一天。进度保存在服务器上，换设备登录同一账号即可继续。</p>
       ${ios ? '<div class="tip">📱 在 Safari 底部点 <b>分享</b> → <b>添加到主屏幕</b>，就能像 App 一样从桌面打开。</div>' : ''}
       ${tabbar('me')}`;
     bindTabs();
@@ -372,6 +392,9 @@
         applyPrefs();
       };
     });
+    const themeSelect = $app.querySelector('[data-theme-select]');
+    themeSelect.value = prefs.theme;
+    themeSelect.onchange = () => { prefs.theme = themeSelect.value; applyPrefs(); };
     const ORDER_HINTS = {
       same: '听说读写每天学同一批单词',
       shuffle: '每个牌组各学各的，顺序互不相同',

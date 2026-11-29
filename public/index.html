@@ -9,23 +9,23 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Anki">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f5f7">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
 <script>
-/* 尽早应用本机保存的字体大小和界面缩放，避免打开时闪一下 */
+/* 尽早应用本机保存的外观、字体大小和界面缩放，避免打开时闪一下 */
 try {
   var p = JSON.parse(localStorage.getItem('prefs') || '{}');
   if (p.font) document.documentElement.style.setProperty('--font-scale', p.font / 100);
   if (p.zoom) document.documentElement.style.setProperty('--zoom', p.zoom / 100);
+  if (p.theme === 'light' || p.theme === 'dark') document.documentElement.setAttribute('data-theme', p.theme);
 } catch (e) {}
 </script>
-<link rel="stylesheet" href="/style.css?v=8">
+<link rel="stylesheet" href="/style.css?v=9">
 </head>
 <body>
 <div id="app"><div class="loading">加载中…</div></div>
-<script src="/app.js?v=8"></script>
+<script src="/app.js?v=9"></script>
 </body>
 </html>

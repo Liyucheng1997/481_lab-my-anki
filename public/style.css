@@ -18,9 +18,31 @@
   --hard: #ff9500;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.08);
   --heat-0: rgba(120, 120, 128, 0.12);
+  color-scheme: light;
+}
+/* 深色：设置里选“深色”，或选“跟随系统”且系统是深色 */
+:root[data-theme="dark"] {
+  --fg: #f5f5f7;
+  --fg-subtle: #98989d;
+  --canvas: #1c1c1e;
+  --elevated: #2c2c2e;
+  --border: #3a3a3c;
+  --border-subtle: #323236;
+  --fill: rgba(120, 120, 128, 0.28);
+  --fill-soft: rgba(120, 120, 128, 0.22);
+  --blue: #0a84ff;
+  --blue-soft: rgba(10, 132, 255, 0.16);
+  --new: #0a84ff;
+  --learn: #ff453a;
+  --review: #30d158;
+  --hard: #ff9f0a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
+  --heat-0: rgba(120, 120, 128, 0.24);
+  --tabbar-bg: rgba(28, 28, 30, 0.86);
+  color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
     --fg: #f5f5f7;
     --fg-subtle: #98989d;
     --canvas: #1c1c1e;
@@ -37,6 +59,8 @@
     --hard: #ff9f0a;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
     --heat-0: rgba(120, 120, 128, 0.24);
+    --tabbar-bg: rgba(28, 28, 30, 0.86);
+    color-scheme: dark;
   }
 }
 
@@ -152,7 +176,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .cnt .n { color: var(--new); }
 .cnt .l { color: var(--learn); }
 .cnt .r { color: var(--review); }
-.cnt .zero { color: var(--border); }
+.cnt .zero { color: var(--fg-subtle); opacity: 0.45; }
 .cnt .cur { text-decoration: underline; text-underline-offset: 3px; }
 .legend { font-size: 0.78em; color: var(--fg-subtle); margin: 8px 6px 0; }
 .legend i { font-style: normal; font-weight: 600; }
@@ -183,7 +207,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 }
 .tabbar svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tabbar button.active { color: var(--blue); }
-@media (prefers-color-scheme: dark) { :root { --tabbar-bg: rgba(28, 28, 30, 0.86); } }
 
 /* ---------- 全部单词 ---------- */
 .search-bar { position: sticky; top: 0; z-index: 4; background: var(--canvas); padding: 4px 0 10px; margin-top: -4px; }
