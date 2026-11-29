@@ -293,14 +293,12 @@
     const hook = n.hook ? `<div class="hook"><div class="hook-label">🧩 记忆钩子</div><div class="hook-body">${n.hook}</div></div>` : '';
     const example = n.ex ? `<div class="example"><div class="ex-fr">${esc(n.ex)}</div>${n.exZh ? `<div class="ex-zh">${esc(n.exZh)}</div>` : ''}${playBtn(n.exA)}</div>` : '';
     const pills = [n.type, n.cat].filter(Boolean).map((p) => `<span class="pill">${esc(p)}</span>`).join('');
-    // 背面是一张完整的答案卡，显示答案时整张替换正面（不再接在正面下方、不用往下滑）
-    return `<div class="mode-label">${SKILLS[skill].label}</div>
-      ${n.img ? `<div class="img"><img src="${media(n.img)}" alt=""></div>` : ''}
-      ${skill >= 2 ? typedHtml(n) : ''}
-      <div class="word">${esc(n.w)}</div>${n.ipa ? `<div class="phonetic">${esc(n.ipa)}</div>` : ''}${playBtn(n.a)}
-      <div class="meaning">${esc(n.zh)}</div>
-      ${skill === 1 ? '<div class="prompt">跟读语音，对照音标纠正发音</div>' : ''}
-      <div></div>${hook}<div></div>${example}${pills ? `<div class="pills">${pills}</div>` : ''}`;
+    // 和 Anki 的模板一致：背面 = 正面 + 分隔线 + 答案（这里只生成分隔线以下的部分）
+    if (skill === 0) {
+      return `<div class="meaning">${esc(n.zh)}</div>${playBtn(n.a)}<div></div>${hook}<div></div>${example}${pills ? `<div class="pills">${pills}</div>` : ''}`;
+    }
+    return `<div class="word">${esc(n.w)}</div>${n.ipa ? `<div class="phonetic">${esc(n.ipa)}</div>` : ''}${playBtn(n.a)}
+      ${skill === 1 ? '<div class="prompt">跟读语音，对照音标纠正发音</div>' : ''}<div></div>${hook}<div></div>${example}`;
   }
 
   function renderReview() {
@@ -322,7 +320,7 @@
         ? `<div class="ratings">${RATINGS.map(([r, name]) => `<button class="rate r${r}" data-r="${r}"><small>${esc(state.card.intervals[r])}</small><b>${name}</b></button>`).join('')}</div>`
         : '<button class="btn" data-reveal>显示答案</button>';
       $app.innerHTML = `<div class="review-screen">${bar}
-        <div class="card${state.revealed ? ' back' : ''}">${state.revealed ? backHtml(n, state.skill) : frontHtml(n, state.skill, false)}</div>
+        <div class="card">${frontHtml(n, state.skill, state.revealed)}${state.revealed ? `<hr id="answer">${backHtml(n, state.skill)}` : ''}</div>
         <div class="actions">${actions}</div></div>`;
     }
     $app.querySelector('[data-back]').onclick = goHome;
@@ -345,7 +343,9 @@
     renderReview();
     const n = note();
     play([n.a, n.exA]);
-    window.scrollTo(0, 0);
+    // 和 Anki 一样：不做滚动动画，直接定位到分隔线（答案）处；往上滑可以回看正面的图片
+    const hr = document.getElementById('answer');
+    if (hr) hr.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
 
   async function rate(rating) {
