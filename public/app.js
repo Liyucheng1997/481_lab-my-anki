@@ -1,0 +1,371 @@
+'use strict';
+(function () {
+  const $app = document.getElementById('app');
+  const SKILLS = [
+    { emoji: '📖', name: '阅读', label: '📖 阅读模式' },
+    { emoji: '🗣️', name: '口语', label: '🗣️ 口语模式' },
+    { emoji: '✍️', name: '写作', label: '✍️ 写作模式' },
+    { emoji: '👂', name: '听力', label: '👂 听力模式' },
+  ];
+  const RATINGS = [[1, '重来'], [2, '困难'], [3, '良好'], [4, '简单']];
+  const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+  const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+
+  const state = { notes: null, language: '意大利语', overview: null, skill: 0, card: null, counts: null, revealed: false, typed: '', busy: false };
+
+  // ---------- 工具 ----------
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const media = (f) => '/media/' + encodeURIComponent(f);
+
+  async function api(path, body) {
+    const res = await fetch(path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', 'X-TZ-Offset': String(new Date().getTimezoneOffset()) },
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: 'same-origin',
+    });
+    let data = {};
+    try { data = await res.json(); } catch (e) { /* 非 JSON 响应 */ }
+    if (!res.ok) {
+      const err = new Error(data.error || '网络出错了，请稍后再试');
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    document.querySelectorAll('.toast').forEach((t) => t.remove());
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    document.body.appendChild(el);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.remove(), 2600);
+  }
+
+  function fail(e) {
+    if (e.status === 401) { showAuth('login'); return; }
+    toast(e.message || '出错了');
+  }
+
+  // ---------- 音频 ----------
+  // iOS 只允许在用户点按时开始播放；复用同一个 <audio>，点进牌组时先“解锁”一次，之后才能自动播放
+  const player = new Audio();
+  player.preload = 'auto';
+  let queue = [];
+  function unlockAudio() {
+    player.src = SILENCE;
+    const p = player.play();
+    if (p && p.catch) p.catch(() => {});
+  }
+  function markPlaying(file) {
+    document.querySelectorAll('.play').forEach((b) => b.classList.toggle('playing', !!file && b.dataset.a === file));
+  }
+  function playNext() {
+    const file = queue.shift();
+    if (!file) { markPlaying(null); return; }
+    markPlaying(file);
+    player.src = media(file);
+    const p = player.play();
+    if (p && p.catch) p.catch(() => markPlaying(null));
+  }
+  player.addEventListener('ended', playNext);
+  player.addEventListener('error', () => { if (player.src && !player.src.startsWith('data:')) playNext(); });
+  function play(files) {
+    queue = files.filter(Boolean);
+    player.pause();
+    playNext();
+  }
+  function stopAudio() { queue = []; player.pause(); markPlaying(null); }
+  const playBtn = (file, cls) => (file ? `<button class="play ${cls || ''}" data-a="${esc(file)}" aria-label="播放语音">${PLAY_ICON}</button>` : '');
+
+  // ---------- 登录 / 注册 ----------
+  function showAuth(mode) {
+    stopAudio();
+    const isLogin = mode === 'login';
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) && !window.navigator.standalone;
+    $app.innerHTML = `
+      <div class="auth">
+        <img class="logo" src="/icon-192.png" alt="">
+        <h1>Anki 意大利语</h1>
+        <p class="sub">5592 个单词 · 阅读 口语 写作 听力</p>
+        <form class="panel" autocomplete="on">
+          <input class="field" name="username" placeholder="用户名" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+          <input class="field" name="password" type="password" placeholder="密码${isLogin ? '' : '（至少 6 位）'}" autocomplete="${isLogin ? 'current-password' : 'new-password'}" required>
+          <button class="btn" type="submit">${isLogin ? '登录' : '创建账号'}</button>
+          <p class="error"></p>
+        </form>
+        <p class="switch">${isLogin ? '还没有账号？' : '已经有账号？'}<button class="link" data-switch>${isLogin ? '创建一个' : '直接登录'}</button></p>
+        ${ios ? '<div class="tip">📱 想像 App 一样使用：在 Safari 底部点 <b>分享</b> → <b>添加到主屏幕</b>，以后从桌面图标打开即可。</div>' : ''}
+      </div>`;
+    $app.querySelector('[data-switch]').onclick = () => showAuth(isLogin ? 'register' : 'login');
+    const form = $app.querySelector('form');
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const btn = form.querySelector('.btn');
+      btn.disabled = true;
+      form.querySelector('.error').textContent = '';
+      try {
+        await api(isLogin ? '/api/login' : '/api/register', { username: form.username.value, password: form.password.value });
+        await boot();
+      } catch (e) {
+        form.querySelector('.error').textContent = e.message;
+        btn.disabled = false;
+      }
+    };
+  }
+
+  // ---------- 首页 ----------
+  const cntHtml = (c, current) => ['new', 'learn', 'review'].map((k) => {
+    const cls = { new: 'n', learn: 'l', review: 'r' }[k];
+    return `<span class="${c[k] ? cls : 'zero'}${current === k ? ' cur' : ''}">${c[k]}</span>`;
+  }).join('');
+
+  function heatmap(o) {
+    const WEEKS = 18;
+    const row = (((o.today + 3) % 7) + 7) % 7; // 周一为第一行
+    const first = o.today - row - 7 * (WEEKS - 1);
+    let cells = '';
+    for (let d = first; d < first + WEEKS * 7; d++) {
+      const n = o.history[d] || 0;
+      const lvl = n === 0 ? '' : n < 20 ? 'h1' : n < 60 ? 'h2' : n < 120 ? 'h3' : 'h4';
+      cells += `<span class="${d > o.today ? 'future' : lvl}${d === o.today ? ' today' : ''}"></span>`;
+    }
+    return `<div class="heat-grid">${cells}</div>`;
+  }
+
+  function showHome() {
+    stopAudio();
+    const o = state.overview;
+    const todayN = o.history[o.today] || 0;
+    $app.innerHTML = `
+      <div class="topbar">
+        <div><h1>意大利语单词</h1><div class="who">${esc(o.user.username)}</div></div>
+        <button class="icon-btn" data-settings aria-label="设置">⚙️</button>
+      </div>
+      <div class="stats">
+        <div class="stat panel"><div class="num">${todayN}</div><div class="lbl">今日已学</div></div>
+        <div class="stat panel"><div class="num">${o.streak}</div><div class="lbl">连续天数</div></div>
+        <div class="stat panel"><div class="num">${o.studiedDays}</div><div class="lbl">累计天数</div></div>
+      </div>
+      <div class="section-title">牌组</div>
+      <div class="decks panel">
+        ${SKILLS.map((s, i) => {
+          const c = o.skills[i];
+          const left = c.new + c.learn + c.review;
+          return `<button class="deck" data-skill="${i}">
+            <span class="emoji">${s.emoji}</span>
+            <span class="grow"><div class="name">${i + 1}_${s.name}</div><div class="progress">已学 ${c.seen} / ${o.total}</div></span>
+            ${left ? `<span class="cnt">${cntHtml(c)}</span>` : '<span class="done">今日完成 ✓</span>'}
+          </button>`;
+        }).join('')}
+      </div>
+      <p class="legend"><i style="color:var(--new)">蓝</i> 新卡片 · <i style="color:var(--learn)">红</i> 学习中 · <i style="color:var(--review)">绿</i> 待复习</p>
+      <div class="section-title">学习记录</div>
+      <div class="heat panel">${heatmap(o)}</div>`;
+    $app.querySelector('[data-settings]').onclick = showSettings;
+    $app.querySelectorAll('.deck').forEach((b) => { b.onclick = () => openDeck(Number(b.dataset.skill)); });
+    window.scrollTo(0, 0);
+  }
+
+  async function goHome() {
+    try { state.overview = await api('/api/overview'); showHome(); } catch (e) { fail(e); }
+  }
+
+  // ---------- 设置 ----------
+  function showSettings() {
+    const o = state.overview;
+    let n = o.user.newPerDay;
+    let timer;
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) && !window.navigator.standalone;
+    $app.innerHTML = `
+      <div class="topbar"><button class="icon-btn" data-back aria-label="返回">‹</button><h1 style="font-size:1.2em">设置</h1><span style="width:40px"></span></div>
+      <div class="panel">
+        <div class="row"><div>每日新卡片<small>每个牌组每天新学的单词数</small></div>
+          <div class="stepper"><button data-d="-5" aria-label="减少">−</button><output>${n}</output><button data-d="5" aria-label="增加">+</button></div></div>
+        <div class="row"><div>账号<small>${esc(o.user.username)}</small></div><button class="link" data-logout>退出登录</button></div>
+      </div>
+      <p class="legend">调度方式与桌面版 Anki 一致（FSRS，期望记忆率 90%），每天凌晨 4 点开始新的一天。进度保存在服务器上，换设备登录同一账号即可继续。</p>
+      ${ios ? '<div class="tip">📱 在 Safari 底部点 <b>分享</b> → <b>添加到主屏幕</b>，就能像 App 一样从桌面打开。</div>' : ''}`;
+    const out = $app.querySelector('output');
+    $app.querySelectorAll('[data-d]').forEach((b) => {
+      b.onclick = () => {
+        n = Math.max(0, Math.min(200, n + Number(b.dataset.d)));
+        out.textContent = n;
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          try { state.overview = await api('/api/settings', { newPerDay: n }); toast('已保存'); } catch (e) { fail(e); }
+        }, 500);
+      };
+    });
+    $app.querySelector('[data-back]').onclick = goHome;
+    $app.querySelector('[data-logout]').onclick = async () => {
+      try { await api('/api/logout', {}); } catch (e) { /* 忽略 */ }
+      showAuth('login');
+    };
+  }
+
+  // ---------- 复习 ----------
+  async function openDeck(skill) {
+    unlockAudio();
+    state.skill = skill;
+    try { setCard(await api('/api/next?skill=' + skill)); } catch (e) { fail(e); }
+  }
+
+  function setCard(data) {
+    state.card = data.card;
+    state.counts = data.counts;
+    state.revealed = false;
+    state.typed = '';
+    state.busy = false;
+    renderReview();
+    window.scrollTo(0, 0);
+    if (state.card && state.skill === 3) play([note().a]);
+    else stopAudio();
+    const input = $app.querySelector('.typeans');
+    // 桌面端自动聚焦；手机上自动弹键盘会挡住卡片，留给用户自己点
+    if (input && !('ontouchstart' in window)) input.focus();
+  }
+
+  const note = () => state.notes.get(state.card.note);
+
+  const norm = (s) => s.normalize('NFC').trim().toLowerCase().replace(/[’‘`´]/g, "'").replace(/\s+/g, ' ');
+  const noAccent = (s) => norm(s).normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+  function typedHtml(n) {
+    const t = state.typed.trim();
+    if (!t) return '';
+    if (norm(t) === norm(n.w)) return `<div class="typed"><span class="good">✓ ${esc(t)}</span></div>`;
+    if (noAccent(t) === noAccent(n.w)) return `<div class="typed"><span class="near">${esc(t)}</span><small>差一点：注意重音符号</small></div>`;
+    return `<div class="typed"><span class="bad">${esc(t)}</span></div>`;
+  }
+
+  function frontHtml(n, skill, revealed) {
+    const lang = state.language;
+    const img = n.img ? `<div class="img"><img src="${media(n.img)}" alt=""></div>` : '';
+    const input = revealed ? typedHtml(n)
+      : '<input class="typeans" lang="it" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="输入答案">';
+    const head = `<div class="mode-label">${SKILLS[skill].label}</div>${img}`;
+    if (skill === 0) return `${head}<div class="word">${esc(n.w)}</div><div class="prompt">这个词是什么意思？</div>`;
+    if (skill === 1) return `${head}<div class="meaning">${esc(n.zh)}</div><div class="prompt">根据图片和中文，用${lang}大声说出这个单词</div>`;
+    if (skill === 2) return `${head}<div class="meaning">${esc(n.zh)}</div><div class="prompt">写出对应的${lang}单词</div>${input}`;
+    return `${head}${playBtn(n.a, 'big')}<div class="prompt">听语音，写出对应的${lang}单词</div>${input}`;
+  }
+
+  function backHtml(n, skill) {
+    // 记忆钩子是自己整理的 HTML（加粗词根、箭头），原样输出；其余字段按纯文本显示
+    const hook = n.hook ? `<div class="hook"><div class="hook-label">🧩 记忆钩子</div><div class="hook-body">${n.hook}</div></div>` : '';
+    const example = n.ex ? `<div class="example"><div class="ex-fr">${esc(n.ex)}</div>${n.exZh ? `<div class="ex-zh">${esc(n.exZh)}</div>` : ''}${playBtn(n.exA)}</div>` : '';
+    if (skill === 0) {
+      const pills = [n.type, n.cat].filter(Boolean).map((p) => `<span class="pill">${esc(p)}</span>`).join('');
+      return `<div class="meaning">${esc(n.zh)}</div>${playBtn(n.a)}<div></div>${hook}<div></div>${example}<div class="pills">${pills}</div>`;
+    }
+    return `<div class="word">${esc(n.w)}</div>${n.ipa ? `<div class="phonetic">${esc(n.ipa)}</div>` : ''}${playBtn(n.a)}
+      ${skill === 1 ? '<div class="prompt">跟读语音，对照音标纠正发音</div>' : ''}<div></div>${hook}<div></div>${example}`;
+  }
+
+  function renderReview() {
+    const c = state.counts;
+    const bar = `
+      <div class="review-bar">
+        <button class="icon-btn" data-back aria-label="返回">‹</button>
+        <span class="cnt">${cntHtml(c, state.card && state.card.kind)}</span>
+        <button class="icon-btn" data-undo aria-label="撤销">↶</button>
+      </div>`;
+    if (!state.card) {
+      $app.innerHTML = `<div class="review-screen">${bar}
+        <div class="finished"><div class="big">🎉</div><h2>今天的${SKILLS[state.skill].name}完成了</h2>
+        <p class="muted">明天会有新的卡片推送给你。<br>想多学一点，可以在设置里调高每日新卡片数。</p></div>
+        <div class="actions"><button class="btn" data-home>返回牌组</button></div></div>`;
+    } else {
+      const n = note();
+      const actions = state.revealed
+        ? `<div class="ratings">${RATINGS.map(([r, name]) => `<button class="rate r${r}" data-r="${r}"><small>${esc(state.card.intervals[r])}</small><b>${name}</b></button>`).join('')}</div>`
+        : '<button class="btn" data-reveal>显示答案</button>';
+      $app.innerHTML = `<div class="review-screen">${bar}
+        <div class="card">${frontHtml(n, state.skill, state.revealed)}${state.revealed ? `<hr id="answer">${backHtml(n, state.skill)}` : ''}</div>
+        <div class="actions">${actions}</div></div>`;
+    }
+    $app.querySelector('[data-back]').onclick = goHome;
+    $app.querySelector('[data-undo]').onclick = undo;
+    const home = $app.querySelector('[data-home]');
+    if (home) home.onclick = goHome;
+    const reveal = $app.querySelector('[data-reveal]');
+    if (reveal) reveal.onclick = revealAnswer;
+    const input = $app.querySelector('.typeans');
+    if (input) input.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); revealAnswer(); } };
+    $app.querySelectorAll('.play').forEach((b) => { b.onclick = () => play([b.dataset.a]); });
+    $app.querySelectorAll('.rate').forEach((b) => { b.onclick = () => rate(Number(b.dataset.r)); });
+  }
+
+  function revealAnswer() {
+    if (!state.card || state.revealed) return;
+    const input = $app.querySelector('.typeans');
+    if (input) { state.typed = input.value; input.blur(); }
+    state.revealed = true;
+    renderReview();
+    const n = note();
+    play([n.a, n.exA]);
+    const hr = document.getElementById('answer');
+    if (hr && hr.getBoundingClientRect().top > window.innerHeight * 0.55) hr.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function rate(rating) {
+    if (state.busy || !state.card || !state.revealed) return;
+    state.busy = true;
+    $app.querySelectorAll('.rate').forEach((b) => { b.disabled = true; });
+    try {
+      setCard(await api('/api/answer', { note: state.card.note, skill: state.skill, rating }));
+    } catch (e) {
+      state.busy = false;
+      $app.querySelectorAll('.rate').forEach((b) => { b.disabled = false; });
+      fail(e);
+    }
+  }
+
+  async function undo() {
+    if (state.busy) return;
+    state.busy = true;
+    try { setCard(await api('/api/undo', { skill: state.skill })); toast('已撤销上一张'); }
+    catch (e) { state.busy = false; fail(e); }
+  }
+
+  document.addEventListener('keydown', (ev) => {
+    if (!state.card || !$app.querySelector('.review-screen')) return;
+    const typing = ev.target.tagName === 'INPUT';
+    if (!state.revealed && !typing && (ev.key === ' ' || ev.key === 'Enter')) { ev.preventDefault(); revealAnswer(); }
+    else if (state.revealed && ev.key >= '1' && ev.key <= '4') rate(Number(ev.key));
+    else if (state.revealed && (ev.key === ' ' || ev.key === 'Enter')) { ev.preventDefault(); rate(3); }
+  });
+
+  // 从后台切回来时（比如第二天打开桌面图标）刷新首页的数字
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.overview && $app.querySelector('.decks')) goHome();
+  });
+
+  // ---------- 启动 ----------
+  async function boot() {
+    try {
+      state.overview = await api('/api/overview');
+    } catch (e) {
+      if (e.status === 401) showAuth('login');
+      else $app.innerHTML = `<div class="loading">${esc(e.message)}<br><br><button class="link" onclick="location.reload()">重试</button></div>`;
+      return;
+    }
+    if (!state.notes) {
+      $app.innerHTML = '<div class="loading">正在加载单词…</div>';
+      try {
+        const data = await (await fetch('/data/notes.json')).json();
+        state.language = data.language || state.language;
+        state.notes = new Map(data.notes.map((n) => [n.id, n]));
+      } catch (e) {
+        $app.innerHTML = '<div class="loading">单词数据加载失败<br><br><button class="link" onclick="location.reload()">重试</button></div>';
+        return;
+      }
+    }
+    showHome();
+  }
+  boot();
+})();

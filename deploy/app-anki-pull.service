@@ -1,0 +1,8 @@
+[Unit]
+Description=Anki: pull latest main from GitHub, test and restart if changed
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/usr/bin/bash /opt/apps/anki/deploy/pull.sh

@@ -1,0 +1,15 @@
+{
+  "name": "anki-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "网页版 Anki 背单词（意大利语四技能），可添加到手机桌面",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/api.test.js"
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": {
+    "ts-fsrs": "5.2.3"
+  }
+}
