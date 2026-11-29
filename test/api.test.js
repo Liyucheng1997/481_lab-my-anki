@@ -101,6 +101,24 @@ test('注册、每日新卡、调度、撤销、多用户隔离', async () => {
     assert.deepStrictEqual(twice, once);
     assert.strictEqual(once.counts.seen, 1);
 
+    // 新卡顺序：默认四个牌组相同；随机时各牌组不同且每次打开一致；跟随阅读时只出阅读学过的词
+    const c = client();
+    await c('/api/register', { username: 'carol', password: 'abcdef' });
+    const firstOf = async (s) => (await c('/api/next?skill=' + s)).data.card.note;
+    assert.deepStrictEqual([await firstOf(0), await firstOf(1), await firstOf(3)], [first, first, first]);
+    o = (await c('/api/settings', { newOrder: 'shuffle' })).data;
+    assert.deepStrictEqual([o.user.newOrder, o.user.newPerDay], ['shuffle', 15]);
+    const picks = [await firstOf(0), await firstOf(1), await firstOf(2), await firstOf(3)];
+    assert.strictEqual(new Set(picks).size, 4);
+    assert.strictEqual(await firstOf(1), picks[1]);
+    o = (await c('/api/settings', { newOrder: 'follow' })).data;
+    assert.deepStrictEqual(o.skills.map((s) => s.new), [15, 0, 0, 0]);
+    assert.strictEqual((await c('/api/next?skill=1')).data.card, null);
+    await c('/api/answer', { note: first, skill: 0, rating: 4 });
+    r = (await c('/api/next?skill=1')).data;
+    assert.deepStrictEqual([r.card.note, r.counts.new], [first, 1]);
+    assert.strictEqual((await c('/api/settings', { newOrder: 'bogus' })).status, 400);
+
     // 设置 & 退出
     o = (await a('/api/settings', { newPerDay: 20 })).data;
     assert.strictEqual(o.skills[3].new, 20);

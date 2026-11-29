@@ -72,11 +72,19 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
   if (!db.prepare('PRAGMA table_info(revlog)').all().some((c) => c.name === 'req')) {
     db.exec('ALTER TABLE revlog ADD COLUMN req TEXT');
   }
+  // 新卡顺序：same 四个牌组顺序相同 / shuffle 每个牌组各自随机 / follow 阅读学过的词才进入其他牌组
+  if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'new_order')) {
+    db.exec("ALTER TABLE users ADD COLUMN new_order TEXT NOT NULL DEFAULT 'same'");
+  }
   const q = {
     userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
     userById: db.prepare('SELECT * FROM users WHERE id = ?'),
     addUser: db.prepare('INSERT INTO users (username, pass_hash, salt, created_at) VALUES (?, ?, ?, ?)'),
     setNewPerDay: db.prepare('UPDATE users SET new_per_day = ? WHERE id = ?'),
+    setNewOrder: db.prepare('UPDATE users SET new_order = ? WHERE id = ?'),
+    // “跟随阅读”模式下，某个牌组还能学的新词 = 阅读里学过、这个牌组还没学过的词
+    countFollow: db.prepare(`SELECT COUNT(*) n FROM cards a WHERE a.user_id = ?1 AND a.skill = 0 AND NOT EXISTS
+      (SELECT 1 FROM cards b WHERE b.user_id = ?1 AND b.skill = ?2 AND b.note_id = a.note_id)`),
     addSession: db.prepare('INSERT INTO sessions (token_hash, user_id, created_at) VALUES (?, ?, ?)'),
     session: db.prepare('SELECT user_id FROM sessions WHERE token_hash = ?'),
     delSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
@@ -135,13 +143,52 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
     return { note: noteId, skill, kind, intervals };
   }
 
+  // 每个用户、每个牌组一份固定的随机顺序（由用户 ID 和牌组决定，每次打开都一样）
+  const shuffled = new Map();
+  function shuffledOrder(userId, skill) {
+    const key = userId * SKILLS + skill;
+    let order = shuffled.get(key);
+    if (!order) {
+      let seed = (key * 2654435761 + 12345) >>> 0;
+      const rand = () => { // mulberry32
+        seed = (seed + 0x6D2B79F5) >>> 0;
+        let t = seed;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      order = noteOrder.slice();
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      if (shuffled.size > 2000) shuffled.clear();
+      shuffled.set(key, order);
+    }
+    return order;
+  }
+
+  const follows = (user, skill) => user.new_order === 'follow' && skill > 0;
+
+  /** 下一张新卡的单词；没有可学的新词时返回 undefined */
+  function nextNewNote(user, skill) {
+    const seen = new Set(q.seen.all(user.id, skill).map((r) => r.note_id));
+    if (follows(user, skill)) {
+      const read = new Set(q.seen.all(user.id, 0).map((r) => r.note_id));
+      return noteOrder.find((n) => read.has(n) && !seen.has(n));
+    }
+    const order = user.new_order === 'shuffle' ? shuffledOrder(user.id, skill) : noteOrder;
+    return order.find((n) => !seen.has(n));
+  }
+
   function counts(user, skill, now, tz) {
     const today = dayOf(now, tz);
     const end = dayEnd(today, tz);
     const seen = q.countSeen.get(user.id, skill).n;
     const doneNew = q.newToday.get(user.id, today, skill).n;
+    const available = follows(user, skill) ? q.countFollow.get(user.id, skill).n : noteOrder.length - seen;
     return {
-      new: Math.max(0, Math.min(user.new_per_day - doneNew, noteOrder.length - seen)),
+      new: Math.max(0, Math.min(user.new_per_day - doneNew, available)),
       learn: q.countLearn.get(user.id, skill, end).n,
       review: q.countReview.get(user.id, skill, end).n,
       seen,
@@ -155,8 +202,7 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
     let row = q.learnDue.get(user.id, skill, now + 1) || q.reviewDue.get(user.id, skill, end);
     let card = row ? describe(row.note_id, skill, row, now) : null;
     if (!card && c.new > 0) {
-      const seen = new Set(q.seen.all(user.id, skill).map((r) => r.note_id));
-      const id = noteOrder.find((n) => !seen.has(n));
+      const id = nextNewNote(user, skill);
       if (id !== undefined) card = describe(id, skill, null, now);
     }
     if (!card) {
@@ -214,7 +260,7 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
     let expect = days[0] === today ? today : today - 1; // 今天还没学也不算断
     for (const d of days) { if (d !== expect) break; streak++; expect--; }
     return {
-      user: { username: user.username, newPerDay: user.new_per_day },
+      user: { username: user.username, newPerDay: user.new_per_day, newOrder: user.new_order },
       total: noteOrder.length, skills, today, history, streak, studiedDays: days.length,
     };
   }
@@ -332,7 +378,11 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
     }
     if (route === 'POST /api/settings') {
       const b = await readJson(req);
-      q.setNewPerDay.run(intIn(b.newPerDay, 0, 500, '每日新卡数'), user.id);
+      if (b.newPerDay !== undefined) q.setNewPerDay.run(intIn(b.newPerDay, 0, 500, '每日新卡数'), user.id);
+      if (b.newOrder !== undefined) {
+        if (!['same', 'shuffle', 'follow'].includes(b.newOrder)) throw new HttpError(400, '新卡顺序不合法');
+        q.setNewOrder.run(b.newOrder, user.id);
+      }
       return overview(q.userById.get(user.id), now, tz);
     }
     throw new HttpError(404, '没有这个接口');

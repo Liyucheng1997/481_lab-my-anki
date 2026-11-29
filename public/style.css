@@ -170,6 +170,11 @@ button:disabled { opacity: 0.5; cursor: default; }
 .row { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); gap: 12px; }
 .row:last-child { border-bottom: none; }
 .row small { display: block; color: var(--fg-subtle); font-size: 0.8em; }
+.select {
+  flex: none; max-width: 52%;
+  padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--canvas); color: var(--fg); font: inherit; font-size: max(16px, 1rem);
+}
 .stepper { display: inline-flex; align-items: center; gap: 4px; }
 .stepper button { width: 36px; height: 36px; border-radius: 50%; background: var(--fill); font-size: 1.2em; font-weight: 600; }
 .stepper output { min-width: 3.4em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }

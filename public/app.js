@@ -213,6 +213,12 @@
       <div class="panel">
         <div class="row"><div>每日新卡片<small>每个牌组每天新学的单词数</small></div>
           <div class="stepper"><button data-d="-5" aria-label="减少">−</button><output>${n}</output><button data-d="5" aria-label="增加">+</button></div></div>
+        <div class="row"><div>新卡片顺序<small data-order-hint></small></div>
+          <select class="select" data-order aria-label="新卡片顺序">
+            <option value="same">四个牌组相同</option>
+            <option value="shuffle">各牌组随机</option>
+            <option value="follow">跟随阅读</option>
+          </select></div>
         <div class="row"><div>字体大小<small>只调整文字</small></div>
           <div class="stepper"><button data-p="font" data-s="-10" aria-label="缩小字体">−</button><output data-o="font">${prefs.font}%</output><button data-p="font" data-s="10" aria-label="放大字体">+</button></div></div>
         <div class="row"><div>界面缩放<small>文字、图片、按钮一起缩放</small></div>
@@ -229,6 +235,19 @@
         applyPrefs();
       };
     });
+    const ORDER_HINTS = {
+      same: '听说读写每天学同一批单词',
+      shuffle: '每个牌组各学各的，顺序互不相同',
+      follow: '先在阅读里学，学过的词才进入口语、写作、听力',
+    };
+    const order = $app.querySelector('[data-order]');
+    const orderHint = $app.querySelector('[data-order-hint]');
+    order.value = o.user.newOrder || 'same';
+    orderHint.textContent = ORDER_HINTS[order.value];
+    order.onchange = async () => {
+      orderHint.textContent = ORDER_HINTS[order.value];
+      try { state.overview = await api('/api/settings', { newOrder: order.value }); toast('已保存'); } catch (e) { fail(e); }
+    };
     const out = $app.querySelector('output');
     $app.querySelectorAll('[data-d]').forEach((b) => {
       b.onclick = () => {
