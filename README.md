@@ -21,13 +21,15 @@ node server.js        # http://127.0.0.1:4520
 
 ## 更新线上（自动）
 
-推送到 GitHub 的 `main` 分支后，服务器会在 1 分钟内自动更新：`app-anki-pull.timer` 每分钟运行 `deploy/pull.sh`，
-有新提交就拉取、装依赖、跑测试、重启 `app-anki`；测试不过会自动退回原版本。
+推送到 GitHub 的 `main` 分支时，GitHub Actions（`.github/workflows/deploy.yml`）先跑测试，通过后 SSH 到服务器运行
+`deploy/deploy.sh`：拉取、装依赖、再跑一遍测试、重启 `app-anki`；测试不过会自动退回原版本。不推送就不会更新。
 
 服务器 `reader-server`，目录 `/opt/apps/anki`，端口 4520，用户数据在 `data/app.db`（不在仓库里）。
+Actions 用的部署密钥在服务器 `~/.ssh/authorized_keys` 里被限制为只能运行部署脚本；服务器地址和密钥存在仓库的 Secrets 里。
 
 ```
-ssh reader-server 'journalctl -u app-anki-pull -n 20 --no-pager'   # 查看最近的自动部署记录
+gh run list --limit 5        # 查看最近的部署记录
+gh workflow run deploy.yml   # 手动重新部署一次
 ```
 
 音频和图片太大没进仓库。在 Anki 里新增了单词后，重新导出并把 `media/` 传上去，再提交 `data/notes.json`：

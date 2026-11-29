@@ -2,4 +2,3 @@ node_modules/
 data/app.db*
 media/
 __pycache__/
-.deploy-failed
