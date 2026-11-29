@@ -577,6 +577,31 @@
     new MutationObserver(applyUpdate).observe($app, { childList: true });
   }
 
+  // ---------- 系统返回手势 / 返回键 ----------
+  // 应用只有一个网页地址，没有“上一页”，所以系统返回会直接把应用关掉（华为的侧滑返回就是这样，
+  // 而且关掉后再打开容易停在启动页）。这里在历史记录里垫一条记录，把返回手势接过来当作应用内的返回：
+  // 复习/单词详情 → 回上一层，单词/我的 → 回学习页，学习页 → 提示再返回一次才退出。
+  // 浏览器只认“用户点过屏幕之后”添加的历史记录，所以在点按时才垫，而不是一打开就垫。
+  let guarded = false;
+  let touched = false;
+  function guard() {
+    touched = true;
+    if (guarded) return;
+    try { history.pushState({ guard: true }, ''); guarded = true; touched = false; } catch (e) { /* 忽略 */ }
+  }
+  document.addEventListener('pointerdown', guard, true);
+  document.addEventListener('keydown', guard, true);
+  window.addEventListener('popstate', () => {
+    guarded = false;
+    const back = $app.querySelector('.review-bar [data-back]');
+    const tab = $app.querySelector('.tabbar .active');
+    if (back) back.click();                                   // 复习、单词详情：和左上角返回一样
+    else if (tab && tab.dataset.tab !== 'home') goHome();     // 单词、我的：回学习页
+    else toast('再返回一次退出应用');
+    // 上次垫记录之后用户点过屏幕，才可以马上再垫一条；否则等下次点按（连续第二次返回就真的退出）
+    if (touched) guard();
+  });
+
   // ---------- 启动 ----------
   async function boot() {
     if (booting) return;
