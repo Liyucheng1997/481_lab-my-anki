@@ -68,6 +68,10 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
     );
     CREATE INDEX IF NOT EXISTS revlog_user_day ON revlog (user_id, day, skill);
   `);
+  // 答题请求的唯一编号：客户端因为网络超时重发同一次答题时，用它识别出来，不重复计分
+  if (!db.prepare('PRAGMA table_info(revlog)').all().some((c) => c.name === 'req')) {
+    db.exec('ALTER TABLE revlog ADD COLUMN req TEXT');
+  }
   const q = {
     userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
     userById: db.prepare('SELECT * FROM users WHERE id = ?'),
@@ -90,7 +94,7 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
     countReview: db.prepare('SELECT COUNT(*) n FROM cards WHERE user_id = ? AND skill = ? AND state = 2 AND due < ?'),
     countSeen: db.prepare('SELECT COUNT(*) n FROM cards WHERE user_id = ? AND skill = ?'),
     newToday: db.prepare('SELECT COUNT(*) n FROM revlog WHERE user_id = ? AND day = ? AND skill = ? AND prev IS NULL'),
-    addLog: db.prepare('INSERT INTO revlog (user_id, note_id, skill, rating, ts, day, prev) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    addLog: db.prepare('INSERT INTO revlog (user_id, note_id, skill, rating, ts, day, prev, req) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
     lastLog: db.prepare('SELECT * FROM revlog WHERE user_id = ? AND skill = ? ORDER BY id DESC LIMIT 1'),
     delLog: db.prepare('DELETE FROM revlog WHERE id = ?'),
     days: db.prepare('SELECT day, COUNT(*) n FROM revlog WHERE user_id = ? AND day >= ? GROUP BY day'),
@@ -162,8 +166,12 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
     return { card, counts: c };
   }
 
-  function answer(user, noteId, skill, rating, now, tz) {
+  function answer(user, noteId, skill, rating, now, tz, req) {
     if (!noteSet.has(noteId)) throw new HttpError(400, '没有这个单词');
+    if (req) {
+      const last = q.lastLog.get(user.id, skill);
+      if (last && last.req === req) return; // 同一次答题的重发，已经记过了
+    }
     const row = q.card.get(user.id, skill, noteId);
     const next = scheduler.next(toFsrs(row, now), new Date(now), rating).card;
     db.exec('BEGIN');
@@ -171,7 +179,7 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
       q.putCard.run(user.id, skill, noteId, next.due.getTime(), next.stability, next.difficulty,
         next.elapsed_days, next.scheduled_days, next.reps, next.lapses, next.learning_steps || 0,
         next.state, now);
-      q.addLog.run(user.id, noteId, skill, rating, now, dayOf(now, tz), row ? JSON.stringify(row) : null);
+      q.addLog.run(user.id, noteId, skill, rating, now, dayOf(now, tz), row ? JSON.stringify(row) : null, req || null);
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
@@ -314,7 +322,8 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
     if (route === 'POST /api/answer') {
       const b = await readJson(req);
       const skill = intIn(b.skill, 0, SKILLS - 1, '牌组');
-      answer(user, intIn(b.note, 1, Number.MAX_SAFE_INTEGER, '单词'), skill, intIn(b.rating, 1, 4, '评分'), now, tz);
+      answer(user, intIn(b.note, 1, Number.MAX_SAFE_INTEGER, '单词'), skill, intIn(b.rating, 1, 4, '评分'), now, tz,
+        typeof b.req === 'string' ? b.req.slice(0, 40) : null);
       return nextCard(user, skill, now, tz);
     }
     if (route === 'POST /api/undo') {

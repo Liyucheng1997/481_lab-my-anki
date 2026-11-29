@@ -93,9 +93,17 @@ test('注册、每日新卡、调度、撤销、多用户隔离', async () => {
     assert.strictEqual(r.counts.review, 14);
     assert.strictEqual((await a('/api/overview')).data.streak, 1);
 
+    // 网络超时后重发同一次答题（相同 req）不会重复计分
+    r = (await a('/api/next?skill=2')).data;
+    const dup = { note: r.card.note, skill: 2, rating: 3, req: 'same-request-1' };
+    const once = (await a('/api/answer', dup)).data;
+    const twice = (await a('/api/answer', dup)).data;
+    assert.deepStrictEqual(twice, once);
+    assert.strictEqual(once.counts.seen, 1);
+
     // 设置 & 退出
     o = (await a('/api/settings', { newPerDay: 20 })).data;
-    assert.strictEqual(o.skills[2].new, 20);
+    assert.strictEqual(o.skills[3].new, 20);
     assert.strictEqual((await a('/api/answer', { note: 123, skill: 0, rating: 3 })).status, 400);
     await a('/api/logout', {});
     assert.strictEqual((await a('/api/overview')).status, 401);

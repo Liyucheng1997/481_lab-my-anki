@@ -28,16 +28,22 @@
   const media = (f) => '/media/' + encodeURIComponent(f);
 
   // 带超时的请求：从后台切回来时网络可能还没恢复，不能让界面无限期等下去
-  async function request(path, options) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 15000);
-    try {
-      return await fetch(path, Object.assign({ signal: ctl.signal, credentials: 'same-origin' }, options));
-    } catch (e) {
-      throw new Error(ctl.signal.aborted ? '网络超时，请重试' : '网络连接不上，请检查网络');
-    } finally {
-      clearTimeout(timer);
+  // 卡住的请求 8 秒后放弃并自动重发（最多 3 次）——重发通常会换一条连接。
+  // 可以放心重发：读取类请求本来就无副作用，答题请求带唯一编号，服务器不会重复计分。
+  async function request(path, options, tries) {
+    let aborted = false;
+    for (let i = 0; i < (tries || 3); i++) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 8000 + i * 4000);
+      try {
+        return await fetch(path, Object.assign({ signal: ctl.signal, credentials: 'same-origin' }, options));
+      } catch (e) {
+        aborted = ctl.signal.aborted;
+      } finally {
+        clearTimeout(timer);
+      }
     }
+    throw new Error(aborted ? '网络超时，请重试' : '网络连接不上，请检查网络');
   }
 
   async function api(path, body) {
@@ -45,7 +51,7 @@
       method: body ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json', 'X-TZ-Offset': String(new Date().getTimezoneOffset()) },
       body: body ? JSON.stringify(body) : undefined,
-    });
+    }, (!body || path === '/api/answer' || path === '/api/settings') ? 3 : 1); // 撤销、注册、登录不自动重发
     let data = {};
     try { data = await res.json(); } catch (e) { /* 非 JSON 响应 */ }
     if (!res.ok) {
@@ -353,7 +359,8 @@
     state.busy = true;
     $app.querySelectorAll('.rate').forEach((b) => { b.disabled = true; });
     try {
-      setCard(await api('/api/answer', { note: state.card.note, skill: state.skill, rating }));
+      const req = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      setCard(await api('/api/answer', { note: state.card.note, skill: state.skill, rating, req }));
     } catch (e) {
       state.busy = false;
       $app.querySelectorAll('.rate').forEach((b) => { b.disabled = false; });
@@ -395,7 +402,25 @@
   document.addEventListener('visibilitychange', onResume);
   window.addEventListener('pageshow', (ev) => { if (ev.persisted) onResume(); });
 
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    // 后台拿到了新版本的页面/脚本：不在答题中就立刻刷新，答题中则等回到首页再刷新
+    let pendingUpdate = false;
+    const applyUpdate = () => {
+      if (!pendingUpdate || $app.querySelector('.review-screen')) return;
+      pendingUpdate = false;
+      // 保险：10 分钟内最多自动刷新一次，任何情况下都不会陷入反复刷新
+      try {
+        if (Date.now() - Number(sessionStorage.getItem('reloadedAt') || 0) < 600000) return;
+        sessionStorage.setItem('reloadedAt', String(Date.now()));
+      } catch (e) { return; }
+      location.reload();
+    };
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      if (ev.data && ev.data.type === 'updated') { pendingUpdate = true; setTimeout(applyUpdate, 300); }
+    });
+    new MutationObserver(applyUpdate).observe($app, { childList: true });
+  }
 
   // ---------- 启动 ----------
   async function boot() {
