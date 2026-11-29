@@ -14,10 +14,18 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
-<link rel="stylesheet" href="/style.css?v=1">
+<script>
+/* 尽早应用本机保存的字体大小和界面缩放，避免打开时闪一下 */
+try {
+  var p = JSON.parse(localStorage.getItem('prefs') || '{}');
+  if (p.font) document.documentElement.style.setProperty('--font-scale', p.font / 100);
+  if (p.zoom) document.documentElement.style.setProperty('--zoom', p.zoom / 100);
+} catch (e) {}
+</script>
+<link rel="stylesheet" href="/style.css?v=2">
 </head>
 <body>
 <div id="app"><div class="loading">加载中…</div></div>
-<script src="/app.js?v=1"></script>
+<script src="/app.js?v=2"></script>
 </body>
 </html>

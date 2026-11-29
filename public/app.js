@@ -13,16 +13,38 @@
 
   const state = { notes: null, language: '意大利语', overview: null, skill: 0, card: null, counts: null, revealed: false, typed: '', busy: false };
 
+  // ---------- 本机偏好（字体大小、界面缩放；每台设备各自保存） ----------
+  const prefs = { font: 100, zoom: 100 };
+  const LIMITS = { font: [70, 160], zoom: [60, 140] };
+  try { Object.assign(prefs, JSON.parse(localStorage.getItem('prefs') || '{}')); } catch (e) { /* 读不到就用默认值 */ }
+  function applyPrefs() {
+    document.documentElement.style.setProperty('--font-scale', prefs.font / 100);
+    document.documentElement.style.setProperty('--zoom', prefs.zoom / 100);
+    try { localStorage.setItem('prefs', JSON.stringify(prefs)); } catch (e) { /* 无痕模式等存不了也不影响使用 */ }
+  }
+
   // ---------- 工具 ----------
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const media = (f) => '/media/' + encodeURIComponent(f);
 
+  // 带超时的请求：从后台切回来时网络可能还没恢复，不能让界面无限期等下去
+  async function request(path, options) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    try {
+      return await fetch(path, Object.assign({ signal: ctl.signal, credentials: 'same-origin' }, options));
+    } catch (e) {
+      throw new Error(ctl.signal.aborted ? '网络超时，请重试' : '网络连接不上，请检查网络');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function api(path, body) {
-    const res = await fetch(path, {
+    const res = await request(path, {
       method: body ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json', 'X-TZ-Offset': String(new Date().getTimezoneOffset()) },
       body: body ? JSON.stringify(body) : undefined,
-      credentials: 'same-origin',
     });
     let data = {};
     try { data = await res.json(); } catch (e) { /* 非 JSON 响应 */ }
@@ -185,10 +207,22 @@
       <div class="panel">
         <div class="row"><div>每日新卡片<small>每个牌组每天新学的单词数</small></div>
           <div class="stepper"><button data-d="-5" aria-label="减少">−</button><output>${n}</output><button data-d="5" aria-label="增加">+</button></div></div>
+        <div class="row"><div>字体大小<small>只调整文字</small></div>
+          <div class="stepper"><button data-p="font" data-s="-10" aria-label="缩小字体">−</button><output data-o="font">${prefs.font}%</output><button data-p="font" data-s="10" aria-label="放大字体">+</button></div></div>
+        <div class="row"><div>界面缩放<small>文字、图片、按钮一起缩放</small></div>
+          <div class="stepper"><button data-p="zoom" data-s="-10" aria-label="缩小界面">−</button><output data-o="zoom">${prefs.zoom}%</output><button data-p="zoom" data-s="10" aria-label="放大界面">+</button></div></div>
         <div class="row"><div>账号<small>${esc(o.user.username)}</small></div><button class="link" data-logout>退出登录</button></div>
       </div>
-      <p class="legend">调度方式与桌面版 Anki 一致（FSRS，期望记忆率 90%），每天凌晨 4 点开始新的一天。进度保存在服务器上，换设备登录同一账号即可继续。</p>
+      <p class="legend">字体大小和界面缩放只保存在这台设备上。调度方式与桌面版 Anki 一致（FSRS，期望记忆率 90%），每天凌晨 4 点开始新的一天。进度保存在服务器上，换设备登录同一账号即可继续。</p>
       ${ios ? '<div class="tip">📱 在 Safari 底部点 <b>分享</b> → <b>添加到主屏幕</b>，就能像 App 一样从桌面打开。</div>' : ''}`;
+    $app.querySelectorAll('[data-p]').forEach((b) => {
+      b.onclick = () => {
+        const k = b.dataset.p;
+        prefs[k] = Math.max(LIMITS[k][0], Math.min(LIMITS[k][1], prefs[k] + Number(b.dataset.s)));
+        $app.querySelector(`[data-o="${k}"]`).textContent = prefs[k] + '%';
+        applyPrefs();
+      };
+    });
     const out = $app.querySelector('output');
     $app.querySelectorAll('[data-d]').forEach((b) => {
       b.onclick = () => {
@@ -258,12 +292,15 @@
     // 记忆钩子是自己整理的 HTML（加粗词根、箭头），原样输出；其余字段按纯文本显示
     const hook = n.hook ? `<div class="hook"><div class="hook-label">🧩 记忆钩子</div><div class="hook-body">${n.hook}</div></div>` : '';
     const example = n.ex ? `<div class="example"><div class="ex-fr">${esc(n.ex)}</div>${n.exZh ? `<div class="ex-zh">${esc(n.exZh)}</div>` : ''}${playBtn(n.exA)}</div>` : '';
-    if (skill === 0) {
-      const pills = [n.type, n.cat].filter(Boolean).map((p) => `<span class="pill">${esc(p)}</span>`).join('');
-      return `<div class="meaning">${esc(n.zh)}</div>${playBtn(n.a)}<div></div>${hook}<div></div>${example}<div class="pills">${pills}</div>`;
-    }
-    return `<div class="word">${esc(n.w)}</div>${n.ipa ? `<div class="phonetic">${esc(n.ipa)}</div>` : ''}${playBtn(n.a)}
-      ${skill === 1 ? '<div class="prompt">跟读语音，对照音标纠正发音</div>' : ''}<div></div>${hook}<div></div>${example}`;
+    const pills = [n.type, n.cat].filter(Boolean).map((p) => `<span class="pill">${esc(p)}</span>`).join('');
+    // 背面是一张完整的答案卡，显示答案时整张替换正面（不再接在正面下方、不用往下滑）
+    return `<div class="mode-label">${SKILLS[skill].label}</div>
+      ${n.img ? `<div class="img"><img src="${media(n.img)}" alt=""></div>` : ''}
+      ${skill >= 2 ? typedHtml(n) : ''}
+      <div class="word">${esc(n.w)}</div>${n.ipa ? `<div class="phonetic">${esc(n.ipa)}</div>` : ''}${playBtn(n.a)}
+      <div class="meaning">${esc(n.zh)}</div>
+      ${skill === 1 ? '<div class="prompt">跟读语音，对照音标纠正发音</div>' : ''}
+      <div></div>${hook}<div></div>${example}${pills ? `<div class="pills">${pills}</div>` : ''}`;
   }
 
   function renderReview() {
@@ -285,7 +322,7 @@
         ? `<div class="ratings">${RATINGS.map(([r, name]) => `<button class="rate r${r}" data-r="${r}"><small>${esc(state.card.intervals[r])}</small><b>${name}</b></button>`).join('')}</div>`
         : '<button class="btn" data-reveal>显示答案</button>';
       $app.innerHTML = `<div class="review-screen">${bar}
-        <div class="card">${frontHtml(n, state.skill, state.revealed)}${state.revealed ? `<hr id="answer">${backHtml(n, state.skill)}` : ''}</div>
+        <div class="card${state.revealed ? ' back' : ''}">${state.revealed ? backHtml(n, state.skill) : frontHtml(n, state.skill, false)}</div>
         <div class="actions">${actions}</div></div>`;
     }
     $app.querySelector('[data-back]').onclick = goHome;
@@ -308,8 +345,7 @@
     renderReview();
     const n = note();
     play([n.a, n.exA]);
-    const hr = document.getElementById('answer');
-    if (hr && hr.getBoundingClientRect().top > window.innerHeight * 0.55) hr.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.scrollTo(0, 0);
   }
 
   async function rate(rating) {
@@ -340,13 +376,34 @@
     else if (state.revealed && (ev.key === ' ' || ev.key === 'Enter')) { ev.preventDefault(); rate(3); }
   });
 
-  // 从后台切回来时（比如第二天打开桌面图标）刷新首页的数字
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.overview && $app.querySelector('.decks')) goHome();
-  });
+  // 从后台切回来 / 再次点桌面图标时：
+  // 1) 强制页面重绘一帧——安卓上已安装的应用回到前台时，启动页要等页面画出新的一帧才会消失；
+  // 2) 页面还停在“加载中”就重新启动一次；
+  // 3) 在首页就静默刷新数字（比如第二天打开），失败也不打扰。
+  let booting = false;
+  function onResume() {
+    if (document.visibilityState !== 'visible') return;
+    const root = document.documentElement;
+    root.style.opacity = '0.999';
+    requestAnimationFrame(() => requestAnimationFrame(() => { root.style.opacity = ''; }));
+    if ($app.querySelector('.loading')) { boot(); return; }
+    if (state.overview && $app.querySelector('.decks')) {
+      api('/api/overview').then((o) => { state.overview = o; if ($app.querySelector('.decks')) showHome(); })
+        .catch((e) => { if (e.status === 401) showAuth('login'); });
+    }
+  }
+  document.addEventListener('visibilitychange', onResume);
+  window.addEventListener('pageshow', (ev) => { if (ev.persisted) onResume(); });
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
   // ---------- 启动 ----------
   async function boot() {
+    if (booting) return;
+    booting = true;
+    try { await bootInner(); } finally { booting = false; }
+  }
+  async function bootInner() {
     try {
       state.overview = await api('/api/overview');
     } catch (e) {
@@ -357,7 +414,7 @@
     if (!state.notes) {
       $app.innerHTML = '<div class="loading">正在加载单词…</div>';
       try {
-        const data = await (await fetch('/data/notes.json')).json();
+        const data = await (await request('/data/notes.json')).json();
         state.language = data.language || state.language;
         state.notes = new Map(data.notes.map((n) => [n.id, n]));
       } catch (e) {
