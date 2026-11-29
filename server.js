@@ -94,6 +94,7 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
       elapsed_days, scheduled_days, reps, lapses, learning_steps, state, last_review)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     seen: db.prepare('SELECT note_id FROM cards WHERE user_id = ? AND skill = ?'),
+    allSeen: db.prepare('SELECT note_id, skill FROM cards WHERE user_id = ?'),
     learnDue: db.prepare(`SELECT * FROM cards WHERE user_id = ? AND skill = ? AND state IN (1, 3) AND due < ?
       ORDER BY due LIMIT 1`),
     reviewDue: db.prepare(`SELECT * FROM cards WHERE user_id = ? AND skill = ? AND state = 2 AND due < ?
@@ -362,6 +363,12 @@ function start({ port = 4520, host = '127.0.0.1', dbPath = path.join(ROOT, 'data
 
     const user = currentUser(req);
     if (route === 'GET /api/overview') return overview(user, now, tz);
+    if (route === 'GET /api/progress') {
+      // 单词浏览页用：每个学过的单词在哪些牌组学过（按位：1 阅读 2 口语 4 写作 8 听力）
+      const masks = new Map();
+      for (const r of q.allSeen.all(user.id)) masks.set(r.note_id, (masks.get(r.note_id) || 0) | (1 << r.skill));
+      return { seen: [...masks] };
+    }
     if (route === 'GET /api/next') {
       return nextCard(user, intIn(Number(url.searchParams.get('skill')), 0, SKILLS - 1, '牌组'), now, tz);
     }

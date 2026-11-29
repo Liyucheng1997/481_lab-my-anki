@@ -164,6 +164,20 @@
     return `<div class="heat-grid">${cells}</div>`;
   }
 
+  // ---------- 底部三个标签页：学习 / 单词 / 我的 ----------
+  const TABS = [
+    ['home', '学习', '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 1 4 17.5zM13 4h5.5A1.5 1.5 0 0 1 20 5.5v12a1.5 1.5 0 0 1-1.5 1.5H13z"/>'],
+    ['words', '单词', '<path d="M4 6h16M4 12h16M4 18h10"/>'],
+    ['me', '我的', '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-3.6 3.8-5.6 7.5-5.6s6.700 2 7.500 5.600"/>'],
+  ];
+  const tabbar = (active) => `<div class="tabbar-space"></div><nav class="tabbar">${TABS.map(([id, name, icon]) =>
+    `<button data-tab="${id}" class="${id === active ? 'active' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${name}</span></button>`).join('')}</nav>`;
+  function bindTabs() {
+    $app.querySelectorAll('[data-tab]').forEach((b) => {
+      b.onclick = () => ({ home: goHome, words: showWords, me: showMe }[b.dataset.tab]());
+    });
+  }
+
   function showHome() {
     stopAudio();
     const o = state.overview;
@@ -171,7 +185,6 @@
     $app.innerHTML = `
       <div class="topbar">
         <div><h1>意大利语单词</h1><div class="who">${esc(o.user.username)}</div></div>
-        <button class="icon-btn" data-settings aria-label="设置">⚙️</button>
       </div>
       <div class="stats">
         <div class="stat panel"><div class="num">${todayN}</div><div class="lbl">今日已学</div></div>
@@ -191,9 +204,8 @@
         }).join('')}
       </div>
       <p class="legend"><i style="color:var(--new)">蓝</i> 新卡片 · <i style="color:var(--learn)">红</i> 学习中 · <i style="color:var(--review)">绿</i> 待复习</p>
-      <div class="section-title">学习记录</div>
-      <div class="heat panel">${heatmap(o)}</div>`;
-    $app.querySelector('[data-settings]').onclick = showSettings;
+      ${tabbar('home')}`;
+    bindTabs();
     $app.querySelectorAll('.deck').forEach((b) => { b.onclick = () => openDeck(Number(b.dataset.skill)); });
     window.scrollTo(0, 0);
   }
@@ -202,14 +214,136 @@
     try { state.overview = await api('/api/overview'); showHome(); } catch (e) { fail(e); }
   }
 
-  // ---------- 设置 ----------
-  function showSettings() {
+  // ---------- 第二页：浏览全部单词 ----------
+  const browse = { q: '', filter: 'all', shown: 60, scrollY: 0, seen: new Map(), list: [] };
+  const PAGE = 60;
+  const keyOf = (n) => n._k || (n._k = noAccent(n.w));
+
+  function matchWords() {
+    const raw = browse.q.trim();
+    const k = noAccent(raw);
+    const out = [];
+    const prefix = [];
+    for (const n of state.notes.values()) {
+      const mask = browse.seen.get(n.id) || 0;
+      if (browse.filter === 'seen' && !mask) continue;
+      if (browse.filter === 'unseen' && mask) continue;
+      if (!raw) { out.push(n); continue; }
+      const key = keyOf(n);
+      if (key.startsWith(k)) prefix.push(n);          // 开头匹配的排前面
+      else if (key.includes(k) || n.zh.includes(raw)) out.push(n);
+    }
+    browse.list = prefix.concat(out);
+  }
+
+  const dots = (mask) => `<span class="dots" aria-hidden="true">${SKILLS.map((s, i) => `<i class="${mask & (1 << i) ? 'on' : ''}"></i>`).join('')}</span>`;
+  const rowHtml = (n) => `<button class="wrow" data-id="${n.id}">
+      <span class="grow"><span class="w">${esc(n.w)}</span><span class="z">${esc(n.zh)}</span></span>${dots(browse.seen.get(n.id) || 0)}</button>`;
+
+  function renderWordList() {
+    const list = $app.querySelector('.wlist');
+    if (!list) return;
+    matchWords();
+    const total = browse.list.length;
+    $app.querySelector('[data-count]').textContent = browse.q.trim() || browse.filter !== 'all' ? `${total} 个结果` : `共 ${total} 个单词`;
+    list.innerHTML = total
+      ? browse.list.slice(0, browse.shown).map(rowHtml).join('')
+      : '<div class="empty">没有找到匹配的单词</div>';
+    const more = $app.querySelector('.more');
+    more.hidden = browse.shown >= total;
+  }
+
+  function showWords() {
+    stopAudio();
+    $app.innerHTML = `
+      <div class="topbar"><div><h1>全部单词</h1><div class="who" data-count></div></div></div>
+      <div class="search-bar">
+        <input class="field search" type="search" placeholder="搜索意大利语或中文" value="${esc(browse.q)}" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="search">
+        <div class="chips">${[['all', '全部'], ['seen', '已学'], ['unseen', '未学']].map(([v, t]) =>
+          `<button class="chip${browse.filter === v ? ' active' : ''}" data-filter="${v}">${t}</button>`).join('')}
+          <span class="dots-legend">${dots(15)} 读 说 写 听</span></div>
+      </div>
+      <div class="wlist panel"></div>
+      <div class="more" hidden>加载更多…</div>
+      ${tabbar('words')}`;
+    bindTabs();
+    renderWordList();
+    window.scrollTo(0, browse.scrollY);
+
+    let timer;
+    const input = $app.querySelector('.search');
+    input.oninput = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { browse.q = input.value; browse.shown = PAGE; renderWordList(); window.scrollTo(0, 0); }, 150);
+    };
+    $app.querySelectorAll('[data-filter]').forEach((b) => {
+      b.onclick = () => {
+        browse.filter = b.dataset.filter;
+        browse.shown = PAGE;
+        $app.querySelectorAll('[data-filter]').forEach((x) => x.classList.toggle('active', x === b));
+        renderWordList();
+        window.scrollTo(0, 0);
+      };
+    });
+    $app.querySelector('.wlist').onclick = (ev) => {
+      const row = ev.target.closest('.wrow');
+      if (!row) return;
+      browse.scrollY = window.scrollY;
+      showWord(Number(row.dataset.id));
+    };
+    // 滚到底部时再多显示一批，5592 个单词不一次全画出来
+    const more = $app.querySelector('.more');
+    new IntersectionObserver((entries) => {
+      if (!entries[0].isIntersecting || !more.isConnected || browse.shown >= browse.list.length) return;
+      const next = browse.list.slice(browse.shown, browse.shown + PAGE).map(rowHtml).join('');
+      browse.shown += PAGE;
+      $app.querySelector('.wlist').insertAdjacentHTML('beforeend', next);
+      more.hidden = browse.shown >= browse.list.length;
+    }, { rootMargin: '600px' }).observe(more);
+
+    // 已学标记从服务器取，取到后刷新列表（取不到不影响浏览）
+    api('/api/progress').then((data) => {
+      browse.seen = new Map(data.seen);
+      if ($app.querySelector('.wlist')) renderWordList();
+    }).catch((e) => { if (e.status === 401) showAuth('login'); });
+  }
+
+  function showWord(id) {
+    const n = state.notes.get(id);
+    const mask = browse.seen.get(id) || 0;
+    const pills = [n.type, n.cat].filter(Boolean).map((p) => `<span class="pill">${esc(p)}</span>`).join('');
+    $app.innerHTML = `
+      <div class="review-bar">
+        <button class="icon-btn" data-back aria-label="返回">‹</button>
+        <span class="muted">单词详情</span><span style="width:40px"></span>
+      </div>
+      <div class="card">
+        ${n.img ? `<div class="img"><img src="${media(n.img)}" alt=""></div>` : ''}
+        <div class="word">${esc(n.w)}</div>${n.ipa ? `<div class="phonetic">${esc(n.ipa)}</div>` : ''}${playBtn(n.a)}
+        <div class="meaning">${esc(n.zh)}</div>
+        ${n.hook ? `<div class="hook"><div class="hook-label">🧩 记忆钩子</div><div class="hook-body">${n.hook}</div></div><div></div>` : ''}
+        ${n.ex ? `<div class="example"><div class="ex-fr">${esc(n.ex)}</div>${n.exZh ? `<div class="ex-zh">${esc(n.exZh)}</div>` : ''}${playBtn(n.exA)}</div>` : ''}
+        ${pills ? `<div class="pills">${pills}</div>` : ''}
+        <div class="learned">${SKILLS.map((s, i) => `<span class="${mask & (1 << i) ? 'on' : ''}">${s.emoji} ${s.name}${mask & (1 << i) ? ' ✓' : ''}</span>`).join('')}</div>
+      </div>`;
+    $app.querySelector('[data-back]').onclick = showWords;
+    $app.querySelectorAll('.play').forEach((b) => { b.onclick = () => play([b.dataset.a]); });
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- 第三页：学习记录 + 设置 ----------
+  function showMe() {
+    stopAudio();
     const o = state.overview;
     let n = o.user.newPerDay;
     let timer;
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) && !window.navigator.standalone;
     $app.innerHTML = `
-      <div class="topbar"><button class="icon-btn" data-back aria-label="返回">‹</button><h1 style="font-size:1.2em">设置</h1><span style="width:40px"></span></div>
+      <div class="topbar"><div><h1>我的</h1><div class="who">${esc(o.user.username)}</div></div></div>
+      <div class="section-title" style="margin-top:0">学习记录</div>
+      <div class="heat panel">${heatmap(o)}</div>
+      <p class="legend">今日已学 ${o.history[o.today] || 0} 张 · 连续 ${o.streak} 天 · 累计 ${o.studiedDays} 天</p>
+      <div class="section-title">设置</div>
       <div class="panel">
         <div class="row"><div>每日新卡片<small>每个牌组每天新学的单词数</small></div>
           <div class="stepper"><button data-d="-5" aria-label="减少">−</button><output>${n}</output><button data-d="5" aria-label="增加">+</button></div></div>
@@ -226,7 +360,10 @@
         <div class="row"><div>账号<small>${esc(o.user.username)}</small></div><button class="link" data-logout>退出登录</button></div>
       </div>
       <p class="legend">字体大小和界面缩放只保存在这台设备上。调度方式与桌面版 Anki 一致（FSRS，期望记忆率 90%），每天凌晨 4 点开始新的一天。进度保存在服务器上，换设备登录同一账号即可继续。</p>
-      ${ios ? '<div class="tip">📱 在 Safari 底部点 <b>分享</b> → <b>添加到主屏幕</b>，就能像 App 一样从桌面打开。</div>' : ''}`;
+      ${ios ? '<div class="tip">📱 在 Safari 底部点 <b>分享</b> → <b>添加到主屏幕</b>，就能像 App 一样从桌面打开。</div>' : ''}
+      ${tabbar('me')}`;
+    bindTabs();
+    window.scrollTo(0, 0);
     $app.querySelectorAll('[data-p]').forEach((b) => {
       b.onclick = () => {
         const k = b.dataset.p;
@@ -259,7 +396,6 @@
         }, 500);
       };
     });
-    $app.querySelector('[data-back]').onclick = goHome;
     $app.querySelector('[data-logout]').onclick = async () => {
       try { await api('/api/logout', {}); } catch (e) { /* 忽略 */ }
       showAuth('login');

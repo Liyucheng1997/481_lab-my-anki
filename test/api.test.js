@@ -119,6 +119,9 @@ test('注册、每日新卡、调度、撤销、多用户隔离', async () => {
     assert.deepStrictEqual([r.card.note, r.counts.new], [first, 1]);
     assert.strictEqual((await c('/api/settings', { newOrder: 'bogus' })).status, 400);
 
+    // 单词浏览页的已学标记：carol 只在阅读（第 1 位）学过第一个词
+    assert.deepStrictEqual((await c('/api/progress')).data.seen, [[first, 1]]);
+
     // 设置 & 退出
     o = (await a('/api/settings', { newPerDay: 20 })).data;
     assert.strictEqual(o.skills[3].new, 20);

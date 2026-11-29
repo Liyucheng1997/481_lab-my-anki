@@ -166,6 +166,47 @@ button:disabled { opacity: 0.5; cursor: default; }
 .heat-grid .future { background: transparent; }
 .heat-grid .today { outline: 1.5px solid var(--fg-subtle); outline-offset: 0; }
 
+/* ---------- 底部标签栏 ---------- */
+.tabbar-space { height: calc(64px + env(safe-area-inset-bottom)); }
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 8;
+  display: flex; justify-content: center;
+  padding: 6px 16px calc(6px + env(safe-area-inset-bottom));
+  background: var(--tabbar-bg, rgba(255, 255, 255, 0.86));
+  -webkit-backdrop-filter: saturate(180%) blur(18px); backdrop-filter: saturate(180%) blur(18px);
+  border-top: 1px solid var(--border-subtle);
+}
+.tabbar button {
+  flex: 1; max-width: 200px; padding: 5px 0 3px;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  color: var(--fg-subtle); font-size: 0.72em; font-weight: 500;
+}
+.tabbar svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tabbar button.active { color: var(--blue); }
+@media (prefers-color-scheme: dark) { :root { --tabbar-bg: rgba(28, 28, 30, 0.86); } }
+
+/* ---------- 全部单词 ---------- */
+.search-bar { position: sticky; top: 0; z-index: 4; background: var(--canvas); padding: 4px 0 10px; margin-top: -4px; }
+.search-bar .field { margin-bottom: 8px; background: var(--elevated); border-radius: 12px; -webkit-appearance: none; appearance: none; }
+.chips { display: flex; align-items: center; gap: 8px; }
+.chip { padding: 5px 14px; border-radius: 980px; background: var(--fill); font-size: 0.85em; font-weight: 500; }
+.chip.active { background: var(--blue); color: #fff; }
+.dots-legend { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 0.72em; color: var(--fg-subtle); white-space: nowrap; }
+.wlist { overflow: hidden; }
+.wrow { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 11px 16px; border-bottom: 1px solid var(--border-subtle); }
+.wrow:last-child { border-bottom: none; }
+.wrow:active { background: var(--fill-soft); }
+.wrow .grow { flex: 1; min-width: 0; }
+.wrow .w { display: block; font-weight: 600; font-size: 1.05em; }
+.wrow .z { display: block; color: var(--fg-subtle); font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dots { display: inline-flex; gap: 3px; flex: none; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--fill); }
+.dots i.on { background: var(--review); }
+.empty, .more { text-align: center; color: var(--fg-subtle); padding: 28px 0; font-size: 0.9em; }
+.learned { margin-top: 1.4em; padding-top: 1.1em; border-top: 1px solid var(--border-subtle); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.learned span { font-size: 0.78em; color: var(--fg-subtle); background: var(--fill); border-radius: 980px; padding: 3px 11px; }
+.learned span.on { color: var(--review); background: rgba(52, 199, 89, 0.14); font-weight: 600; }
+
 /* ---------- 设置 ---------- */
 .row { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); gap: 12px; }
 .row:last-child { border-bottom: none; }
